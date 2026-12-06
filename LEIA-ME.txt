@@ -1,0 +1,18 @@
+ED-PRINT - MELHORADOR DE IMAGENS (roda no processador, sem limite de fotos)
+
+PRIMEIRA VEZ
+1) Instale o Python (64 bits) em python.org, marcando "Add python.exe to PATH".
+2) Descompacte esta pasta em um lugar fixo (ex.: C:\Upscaler).
+3) Dois cliques em instalar.bat (so uma vez, precisa de internet, baixa ~300 MB).
+
+USAR
+1) Dois cliques em abrir.bat (abre a janela do ED-PRINT).
+   Dica: clique com o botao direito em abrir.bat > Enviar para > Area de trabalho (atalho).
+2) Adicione as fotos (ou uma pasta inteira), ajuste se quiser e clique em MELHORAR IMAGENS.
+3) As fotos prontas ficam na pasta de saida (botao "Abrir pasta").
+
+AJUSTES
+- Foto saindo "borrada/passada de pincel": use suavizacao menor (0 a 0.2).
+- Foto ainda com muito ruido/granulado: suba a suavizacao (0.5 a 0.7).
+- Demora minutos por foto neste PC. Pode deixar rodando e fazer outra coisa.
+- Se acontecer um erro, ele aparece numa mensagem e fica salvo em erro.log.

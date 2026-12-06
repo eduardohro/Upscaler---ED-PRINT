@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "C:\Users\Micro\Downloads\melhorador-de-imagens\Upscaler\app.py", line 284, in _trabalho
+    import melhorar
+  File "C:\Users\Micro\Downloads\melhorador-de-imagens\Upscaler\melhorar.py", line 11, in <module>
+    import torch
+ModuleNotFoundError: No module named 'torch'
