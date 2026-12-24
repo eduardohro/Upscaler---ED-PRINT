@@ -12,12 +12,12 @@ call venv\Scripts\activate
 python -m pip install --upgrade pip
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 if errorlevel 1 goto erro
-pip install numpy pillow spandrel
+pip install numpy pillow spandrel vtracer==1.0.0
 if errorlevel 1 goto erro
 python melhorar.py --baixar
 if errorlevel 1 goto erro
 echo.
-echo Instalacao concluida. Agora use o melhorar.bat
+echo Instalacao concluida. Agora use o abrir.bat
 pause
 exit /b 0
 :erro

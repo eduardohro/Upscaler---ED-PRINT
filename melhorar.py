@@ -75,17 +75,86 @@ def ampliar(modelo, img: np.ndarray, progresso, cancelado=lambda: False) -> np.n
     return saida
 
 
-def processar_arquivo(modelo, caminho, destino, escala, formato, progresso, cancelado=lambda: False):
-    im = ImageOps.exif_transpose(Image.open(caminho)).convert("RGB")
+def abrir_imagem(caminho):
+    """Devolve (imagem RGB, canal de transparência ou None)."""
+    im = ImageOps.exif_transpose(Image.open(caminho))
+    if not (im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info):
+        return im.convert("RGB"), None
+    im = im.convert("RGBA")
+    alfa = im.getchannel("A")
+    if alfa.getextrema()[0] == 255:
+        return im.convert("RGB"), None
+    return _espalhar_cor(im), alfa
+
+
+def _espalhar_cor(im, passos=16):
+    """Leva a cor das bordas para a área transparente, para não criar contorno escuro."""
+    arr = np.asarray(im, dtype=np.float32)
+    rgb, ok = arr[..., :3].copy(), arr[..., 3] > 8
+    rgb[~ok] = 0
+    for _ in range(passos):
+        if ok.all():
+            break
+        soma = np.zeros_like(rgb)
+        qtd = np.zeros(ok.shape, dtype=np.float32)
+        p_rgb = np.pad(rgb, ((1, 1), (1, 1), (0, 0)))
+        p_ok = np.pad(ok, 1).astype(np.float32)
+        for y, x in ((0, 1), (2, 1), (1, 0), (1, 2)):
+            soma += p_rgb[y:y + ok.shape[0], x:x + ok.shape[1]]
+            qtd += p_ok[y:y + ok.shape[0], x:x + ok.shape[1]]
+        novo = ~ok & (qtd > 0)
+        rgb[novo] = soma[novo] / qtd[novo, None]
+        ok = ok | novo
+    rgb[~ok] = 255
+    return Image.fromarray(rgb.round().astype(np.uint8))
+
+
+def melhorar_imagem(modelo, caminho, escala, progresso, cancelado=lambda: False):
+    im, alfa = abrir_imagem(caminho)
     arr = np.asarray(im, dtype=np.float32) / 255.0
     out = ampliar(modelo, arr, progresso, cancelado)
     res = Image.fromarray((out.clip(0, 1) * 255).round().astype(np.uint8))
     if escala == 2:
         res = res.resize((im.width * 2, im.height * 2), Image.LANCZOS)
+    if alfa is not None:
+        res.putalpha(alfa.resize(res.size, Image.LANCZOS))
+    return res
+
+
+def salvar(res, destino, formato):
     if formato == "jpg":
+        if res.mode == "RGBA":  # JPG não tem transparência: fundo branco
+            fundo = Image.new("RGB", res.size, "white")
+            fundo.paste(res, mask=res.getchannel("A"))
+            res = fundo
         res.save(destino, quality=97)
     else:
         res.save(destino)
+
+
+def vetorizar_arquivo(modelo, caminho, destino, cores, progresso, cancelado=lambda: False):
+    """Gera um SVG. cores = 0 deixa automático. Imagem pequena é ampliada antes."""
+    import vtracer
+
+    im, alfa = abrir_imagem(caminho)
+    if max(im.size) < 1500:
+        im = melhorar_imagem(modelo, caminho, 4, progresso, cancelado).convert("RGBA")
+    else:
+        im = im.convert("RGBA")
+        if alfa is not None:
+            im.putalpha(alfa)
+    if cancelado():
+        raise Cancelado()
+    a = im.getchannel("A").point(lambda v: 255 if v >= 128 else 0)
+    im.putalpha(a)
+    cfg = vtracer.Config(filter_speckle=8, color_precision=7, path_precision=2,
+                         max_colors=cores or None)
+    svg = cfg.convert_pixels(im.tobytes(), im.width, im.height)
+    Path(destino).write_text(svg, encoding="utf-8")
+
+
+def processar_arquivo(modelo, caminho, destino, escala, formato, progresso, cancelado=lambda: False):
+    salvar(melhorar_imagem(modelo, caminho, escala, progresso, cancelado), destino, formato)
 
 
 def perguntar(texto, padrao, validos=None):
@@ -128,22 +197,12 @@ def main():
             continue
         print(f"[{n}/{len(fotos)}] {caminho.name}")
         inicio = time.time()
-        im = ImageOps.exif_transpose(Image.open(caminho)).convert("RGB")
-        arr = np.asarray(im, dtype=np.float32) / 255.0
-
         def progresso(i, total):
             gasto = time.time() - inicio
             resta = gasto / i * (total - i)
             print(f"\r   {i}/{total} pedaços  (faltam ~{int(resta)}s)   ", end="", flush=True)
 
-        out = ampliar(modelo, arr, progresso)
-        res = Image.fromarray((out.clip(0, 1) * 255).round().astype(np.uint8))
-        if escala == 2:
-            res = res.resize((im.width * 2, im.height * 2), Image.LANCZOS)
-        if FORMATO_SAIDA == "jpg":
-            res.save(destino, quality=97)
-        else:
-            res.save(destino)
+        salvar(melhorar_imagem(modelo, caminho, escala, progresso), destino, FORMATO_SAIDA)
         print(f"\r   pronto em {int(time.time() - inicio)}s -> {destino.name}          ")
 
     print("\nTerminou! Veja a pasta 'saida'.")

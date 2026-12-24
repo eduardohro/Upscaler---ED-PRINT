@@ -181,6 +181,12 @@ class App:
         self.b_go = self._botao(botoes, "MELHORAR IMAGENS", self.iniciar, principal=True)
         self.b_go.configure(font=("Segoe UI", 12, "bold"), padx=26, pady=10)
         self.b_go.pack(side="left")
+        self.b_vetor = self._botao(botoes, "VETORIZAR (SVG)", lambda: self.iniciar(vetor=True))
+        self.b_vetor.pack(side="left", padx=(10, 0))
+        tk.Label(botoes, text="Cores:", bg="white").pack(side="left", padx=(10, 4))
+        self.cores = tk.StringVar(value="Auto")
+        ttk.Combobox(botoes, textvariable=self.cores, width=5, state="readonly",
+                     values=["Auto", "2", "3", "4", "5", "6", "8", "12", "16", "24", "32"]).pack(side="left")
         self.b_cancel = self._botao(botoes, "Cancelar", self.pedir_cancelar)
         self.b_cancel.configure(state="disabled")
         self.b_cancel.pack(side="left", padx=10)
@@ -245,11 +251,11 @@ class App:
     def _travar(self, rodando):
         self.rodando = rodando
         est = "disabled" if rodando else "normal"
-        for b in (self.b_add, self.b_pasta, self.b_rem, self.b_limpar, self.b_go):
+        for b in (self.b_add, self.b_pasta, self.b_rem, self.b_limpar, self.b_go, self.b_vetor):
             b.configure(state=est)
         self.b_cancel.configure(state="normal" if rodando else "disabled")
 
-    def iniciar(self):
+    def iniciar(self, vetor=False):
         if not self.itens:
             messagebox.showinfo("ED-PRINT", "Adicione pelo menos uma foto primeiro.")
             return
@@ -269,7 +275,8 @@ class App:
         self.barra_foto["value"] = 0
         threading.Thread(
             target=self._trabalho,
-            args=(itens, suav, self.escala.get(), self.formato.get(), pasta, self.refazer.get()),
+            args=(itens, suav, self.escala.get(), self.formato.get(), pasta, self.refazer.get(), vetor,
+                  0 if self.cores.get() == "Auto" else int(self.cores.get())),
             daemon=True).start()
 
     def pedir_cancelar(self):
@@ -277,7 +284,7 @@ class App:
         self.lbl_status.configure(text="Cancelando... (termina o pedaço atual)")
 
     # ---------- trabalho em segundo plano ----------
-    def _trabalho(self, itens, suav, escala, fmt, pasta, refazer):
+    def _trabalho(self, itens, suav, escala, fmt, pasta, refazer, vetor, cores):
         q = self.fila
         try:
             q.put(("status", "Carregando o programa de IA (na primeira vez demora um pouco)..."))
@@ -289,7 +296,7 @@ class App:
             for n, (iid, caminho) in enumerate(itens, 1):
                 if self.cancelar.is_set():
                     break
-                destino = pasta / f"{caminho.stem}_melhorada.{fmt}"
+                destino = pasta / (f"{caminho.stem}_vetor.svg" if vetor else f"{caminho.stem}_melhorada.{fmt}")
                 if destino.exists() and not refazer:
                     q.put(("item", iid, "Já existe (pulada)"))
                     continue
@@ -301,8 +308,12 @@ class App:
                     q.put(("prog", i, t, time.time() - inicio))
 
                 try:
-                    melhorar.processar_arquivo(modelo, caminho, destino, escala, fmt, prog,
-                                               self.cancelar.is_set)
+                    if vetor:
+                        melhorar.vetorizar_arquivo(modelo, caminho, destino, cores, prog,
+                                                   self.cancelar.is_set)
+                    else:
+                        melhorar.processar_arquivo(modelo, caminho, destino, escala, fmt, prog,
+                                                   self.cancelar.is_set)
                     q.put(("item", iid, f"Pronta ({int(time.time() - inicio)}s)"))
                     ok += 1
                 except melhorar.Cancelado:
