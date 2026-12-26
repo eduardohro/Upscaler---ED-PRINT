@@ -183,10 +183,13 @@ class App:
         self.b_go.pack(side="left")
         self.b_vetor = self._botao(botoes, "VETORIZAR (SVG)", lambda: self.iniciar(vetor=True))
         self.b_vetor.pack(side="left", padx=(10, 0))
+        self.b_separar = self._botao(botoes, "SEPARAR OBJETOS",
+                                     lambda: self.iniciar(separar=True))
         tk.Label(botoes, text="Cores:", bg="white").pack(side="left", padx=(10, 4))
         self.cores = tk.StringVar(value="Auto")
         ttk.Combobox(botoes, textvariable=self.cores, width=5, state="readonly",
                      values=["Auto", "2", "3", "4", "5", "6", "8", "12", "16", "24", "32"]).pack(side="left")
+        self.b_separar.pack(side="left", padx=(10, 0))
         self.b_cancel = self._botao(botoes, "Cancelar", self.pedir_cancelar)
         self.b_cancel.configure(state="disabled")
         self.b_cancel.pack(side="left", padx=10)
@@ -251,11 +254,12 @@ class App:
     def _travar(self, rodando):
         self.rodando = rodando
         est = "disabled" if rodando else "normal"
-        for b in (self.b_add, self.b_pasta, self.b_rem, self.b_limpar, self.b_go, self.b_vetor):
+        for b in (self.b_add, self.b_pasta, self.b_rem, self.b_limpar, self.b_go, self.b_vetor,
+                  self.b_separar):
             b.configure(state=est)
         self.b_cancel.configure(state="normal" if rodando else "disabled")
 
-    def iniciar(self, vetor=False):
+    def iniciar(self, vetor=False, separar=False):
         if not self.itens:
             messagebox.showinfo("ED-PRINT", "Adicione pelo menos uma foto primeiro.")
             return
@@ -276,7 +280,7 @@ class App:
         threading.Thread(
             target=self._trabalho,
             args=(itens, suav, self.escala.get(), self.formato.get(), pasta, self.refazer.get(), vetor,
-                  0 if self.cores.get() == "Auto" else int(self.cores.get())),
+                  0 if self.cores.get() == "Auto" else int(self.cores.get()), separar),
             daemon=True).start()
 
     def pedir_cancelar(self):
@@ -284,7 +288,7 @@ class App:
         self.lbl_status.configure(text="Cancelando... (termina o pedaço atual)")
 
     # ---------- trabalho em segundo plano ----------
-    def _trabalho(self, itens, suav, escala, fmt, pasta, refazer, vetor, cores):
+    def _trabalho(self, itens, suav, escala, fmt, pasta, refazer, vetor, cores, separar):
         q = self.fila
         try:
             q.put(("status", "Carregando o programa de IA (na primeira vez demora um pouco)..."))
@@ -297,6 +301,8 @@ class App:
                 if self.cancelar.is_set():
                     break
                 destino = pasta / (f"{caminho.stem}_vetor.svg" if vetor else f"{caminho.stem}_melhorada.{fmt}")
+                if separar:
+                    destino = pasta / f"{caminho.stem}_objetos"
                 if destino.exists() and not refazer:
                     q.put(("item", iid, "Já existe (pulada)"))
                     continue
@@ -308,13 +314,18 @@ class App:
                     q.put(("prog", i, t, time.time() - inicio))
 
                 try:
-                    if vetor:
+                    qtd = None
+                    if separar:
+                        qtd = melhorar.separar_arquivo(modelo, caminho, destino, prog,
+                                                       self.cancelar.is_set)
+                    elif vetor:
                         melhorar.vetorizar_arquivo(modelo, caminho, destino, cores, prog,
                                                    self.cancelar.is_set)
                     else:
                         melhorar.processar_arquivo(modelo, caminho, destino, escala, fmt, prog,
                                                    self.cancelar.is_set)
-                    q.put(("item", iid, f"Pronta ({int(time.time() - inicio)}s)"))
+                    extra = f": {qtd} objetos" if qtd else ""
+                    q.put(("item", iid, f"Pronta{extra} ({int(time.time() - inicio)}s)"))
                     ok += 1
                 except melhorar.Cancelado:
                     q.put(("item", iid, "Cancelada"))
@@ -347,7 +358,7 @@ class App:
                     if self.cancelar.is_set():
                         self.lbl_status.configure(text=f"Cancelado. {m[1]} foto(s) pronta(s).")
                     else:
-                        self.lbl_status.configure(text=f"Terminou! {m[1]} foto(s) melhorada(s).")
+                        self.lbl_status.configure(text=f"Terminou! {m[1]} foto(s) processada(s).")
                         if m[1] and messagebox.askyesno("ED-PRINT", "Pronto! Abrir a pasta com as fotos?"):
                             self.abrir_saida()
                 elif tipo == "erro":

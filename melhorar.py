@@ -153,6 +153,114 @@ def vetorizar_arquivo(modelo, caminho, destino, cores, progresso, cancelado=lamb
     Path(destino).write_text(svg, encoding="utf-8")
 
 
+def _desgrudar(contorno, largura):
+    """Separa adesivos que só se encostam por um pedacinho (ligação estreita)."""
+    import cv2
+
+    x, y, cw, ch = cv2.boundingRect(contorno)
+    cheio = np.zeros((ch + 4, cw + 4), dtype=np.uint8)
+    cv2.drawContours(cheio, [contorno - (x - 2, y - 2)], -1, 1, thickness=cv2.FILLED)
+    area = cheio.sum()
+    # "encolhe" o desenho aos poucos até a ligação romper
+    for raio in range(4, max(5, int(largura * 0.015)) + 1, 4):
+        nucleo = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * raio + 1, 2 * raio + 1))
+        _, rotulos, dados, _ = cv2.connectedComponentsWithStats(cv2.erode(cheio, nucleo))
+        # só vale se cada pedaço for grande (não arrancar estrela, laço, pompom...)
+        grandes = [i for i in range(1, len(dados)) if dados[i, cv2.CC_STAT_AREA] >= area * 0.08]
+        if len(grandes) < 2:
+            continue
+        marcas = np.zeros(rotulos.shape, dtype=np.uint8)
+        for n, i in enumerate(grandes, 1):
+            marcas[rotulos == i] = n
+        # cresce todos os pedaços juntos, 1 pixel por vez, até devolver as bordas
+        cruz = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+        while True:
+            vizinho = cv2.dilate(marcas, cruz)
+            novo = (marcas == 0) & (cheio == 1) & (vizinho > 0)
+            if not novo.any():
+                break
+            marcas[novo] = vizinho[novo]
+        partes = []
+        for n in range(1, len(grandes) + 1):
+            m = (marcas == n).astype(np.uint8)
+            maior = max(cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0],
+                        key=cv2.contourArea)
+            partes.append(maior + (x - 2, y - 2))
+        return partes
+    return [contorno]
+
+
+def separar_arquivo(modelo, caminho, pasta, progresso, cancelado=lambda: False):
+    """Salva cada objeto da folha num PNG transparente. Devolve quantos achou.
+
+    Funciona com fundo transparente ou de cor lisa. Objetos que se encostam saem juntos.
+    """
+    import cv2
+
+    im, alfa = abrir_imagem(caminho)
+    if max(im.size) < 1500:  # imagem pequena: melhora antes de recortar
+        im = melhorar_imagem(modelo, caminho, 4, progresso, cancelado).convert("RGBA")
+    else:
+        im = im.convert("RGBA")
+        if alfa is not None:
+            im.putalpha(alfa)
+    if cancelado():
+        raise Cancelado()
+
+    arr = np.array(im)
+    h, w = arr.shape[:2]
+    k = max(3, round(w / 600) | 1)
+    nucleo = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    transparente = arr[..., 3].min() < 128
+
+    if transparente:  # já tem fundo transparente
+        frente = (arr[..., 3] >= 128).astype(np.uint8)
+    else:  # fundo liso: tem a cor da borda E encosta na borda da folha
+        rgb = arr[..., :3].astype(np.int16)
+        borda = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+        parecido = (np.abs(rgb - np.median(borda, axis=0)).max(axis=2) <= 12).astype(np.uint8)
+        _, rotulos = cv2.connectedComponents(parecido, connectivity=4)
+        na_borda = np.unique(np.concatenate([rotulos[0], rotulos[-1], rotulos[:, 0], rotulos[:, -1]]))
+        frente = (~(np.isin(rotulos, na_borda) & (parecido == 1))).astype(np.uint8)
+    frente = cv2.morphologyEx(frente, cv2.MORPH_CLOSE, nucleo)  # fecha falhas no contorno
+
+    def contornos(mascara):  # ignora sujeirinhas e riscos soltos
+        achados = cv2.findContours(mascara, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]
+        return [c for c in achados
+                if cv2.contourArea(c) >= w * h * 0.0015 and min(cv2.boundingRect(c)[2:]) >= w * 0.02]
+
+    objetos = []
+    for c in contornos(frente):
+        for parte in _desgrudar(c, w):
+            x, y, cw, ch = cv2.boundingRect(parte)
+            objetos.append((y, x, cw, ch, parte))
+    if not objetos:
+        raise ValueError("não achei objetos (o fundo precisa ser liso ou transparente)")
+    objetos.sort(key=lambda o: (o[0], o[1]))
+
+    pasta = Path(pasta)
+    pasta.mkdir(parents=True, exist_ok=True)
+    for velho in pasta.glob("objeto_*.png"):
+        velho.unlink()
+
+    # mesma resolução para todos: assim mantêm a proporção entre si (folha cabe num A4)
+    dpi = max(w / 8.27, h / 11.69)
+    folha = np.zeros_like(arr)
+    for n, (y, x, cw, ch, c) in enumerate(objetos, 1):
+        if cancelado():
+            raise Cancelado()
+        mascara = np.zeros((ch, cw), dtype=np.uint8)
+        cv2.drawContours(mascara, [c - (x, y)], -1, 255, thickness=cv2.FILLED)
+        recorte = arr[y:y + ch, x:x + cw].copy()
+        recorte[..., 3] = np.minimum(recorte[..., 3], cv2.GaussianBlur(mascara, (3, 3), 0))
+        Image.fromarray(recorte).save(pasta / f"objeto_{n:02d}.png", dpi=(dpi, dpi))
+        destino = folha[y:y + ch, x:x + cw]
+        destino[mascara > 0] = recorte[mascara > 0]
+        progresso(n, len(objetos))
+    Image.fromarray(folha).save(pasta / "folha_sem_fundo.png", dpi=(dpi, dpi))
+    return len(objetos)
+
+
 def processar_arquivo(modelo, caminho, destino, escala, formato, progresso, cancelado=lambda: False):
     salvar(melhorar_imagem(modelo, caminho, escala, progresso, cancelado), destino, formato)
 

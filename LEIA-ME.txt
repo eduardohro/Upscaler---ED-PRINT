@@ -16,3 +16,8 @@ AJUSTES
 - Foto ainda com muito ruido/granulado: suba a suavizacao (0.5 a 0.7).
 - Demora minutos por foto neste PC. Pode deixar rodando e fazer outra coisa.
 - Se acontecer um erro, ele aparece numa mensagem e fica salvo em erro.log.
+
+SEPARAR OBJETOS
+- Rode o atualizar.bat uma vez (precisa de internet).
+- Gera a pasta NOME_objetos com um PNG transparente por objeto.
+- O fundo precisa ser liso ou transparente. Objetos encostados saem juntos.

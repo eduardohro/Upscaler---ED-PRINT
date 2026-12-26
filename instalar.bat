@@ -12,7 +12,7 @@ call venv\Scripts\activate
 python -m pip install --upgrade pip
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 if errorlevel 1 goto erro
-pip install numpy pillow spandrel vtracer==1.0.0
+pip install numpy pillow spandrel vtracer==1.0.0 opencv-python-headless
 if errorlevel 1 goto erro
 python melhorar.py --baixar
 if errorlevel 1 goto erro
